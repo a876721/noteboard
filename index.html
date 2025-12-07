@@ -1,0 +1,443 @@
+<!DOCTYPE html>
+<html lang="zh-TW">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>繪圖留言板</title>
+    <!-- 載入 Tailwind CSS -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* 設置全局字體為 Inter */
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@100..900&display=swap');
+        body {
+            font-family: 'Inter', sans-serif;
+            background-color: #f7f7f7;
+        }
+        /* 讓畫布背景為白色，並確保其顯示 */
+        #drawingCanvas {
+            cursor: crosshair;
+            border: 1px solid #e5e7eb;
+            background-color: white;
+            touch-action: none; /* 防止在畫布上滑動時觸發瀏覽器滾動 */
+        }
+        .message-card {
+            box-shadow: 0 4px 6px -1px rgba(0, 0, 0, 0.1), 0 2px 4px -2px rgba(0, 0, 0, 0.06);
+            transition: transform 0.2s;
+        }
+        .message-card:hover {
+            transform: translateY(-2px);
+        }
+    </style>
+</head>
+<body class="p-4 sm:p-8">
+    <div class="max-w-4xl mx-auto">
+        <h1 class="text-3xl sm:text-4xl font-extrabold text-gray-900 mb-6 text-center">🎨 繪圖留言板 💬</h1>
+        <p class="text-center text-sm text-gray-500 mb-8">在這裡留下你的文字訊息，或在畫布上即興創作！</p>
+
+        <!-- 留言與繪圖區塊 -->
+        <div class="bg-white p-6 rounded-xl shadow-lg mb-10 border border-indigo-100">
+            <h2 class="text-xl font-semibold text-indigo-700 mb-4">撰寫新留言與繪圖</h2>
+            
+            <!-- 繪圖畫布 -->
+            <div class="mb-4">
+                <label class="block text-sm font-medium text-gray-700 mb-2">繪圖區</label>
+                <canvas id="drawingCanvas" class="w-full rounded-lg"></canvas>
+            </div>
+
+            <!-- 顏色和清除按鈕 -->
+            <div class="flex items-center space-x-3 mb-4">
+                <label for="colorPicker" class="text-sm font-medium text-gray-700">筆觸顏色:</label>
+                <input type="color" id="colorPicker" value="#1f2937" class="h-8 w-8 rounded-md border-0 p-0 cursor-pointer">
+                
+                <label for="lineWidth" class="text-sm font-medium text-gray-700 ml-4">筆觸粗細:</label>
+                <input type="range" id="lineWidth" min="1" max="20" value="5" class="w-24">
+
+                <button id="clearCanvas" class="ml-auto px-4 py-2 bg-red-100 text-red-700 text-sm font-medium rounded-lg hover:bg-red-200 transition">
+                    清除畫布
+                </button>
+            </div>
+            
+            <!-- 留言輸入框 -->
+            <div class="mb-4">
+                <label for="messageText" class="block text-sm font-medium text-gray-700 mb-2">文字留言 (選填)</label>
+                <textarea id="messageText" rows="3" class="w-full p-3 border border-gray-300 rounded-lg focus:ring-indigo-500 focus:border-indigo-500 transition" placeholder="輸入你想說的話..."></textarea>
+            </div>
+
+            <!-- 提交按鈕 -->
+            <button id="submitMessage" class="w-full px-6 py-3 bg-indigo-600 text-white font-semibold rounded-lg shadow-md hover:bg-indigo-700 transition focus:outline-none focus:ring-4 focus:ring-indigo-500 focus:ring-opacity-50">
+                發佈留言
+            </button>
+        </div>
+
+        <!-- 留言顯示區塊 -->
+        <h2 class="text-2xl font-bold text-gray-800 mb-6 border-b pb-2">所有留言</h2>
+        
+        <div id="messagesContainer" class="space-y-6">
+            <!-- 留言將會在這裡即時載入 -->
+            <div id="loadingIndicator" class="text-center p-4 text-gray-500">
+                載入中...
+            </div>
+        </div>
+        
+        <!-- 應用程式狀態/使用者ID -->
+        <div class="mt-8 pt-4 border-t text-sm text-gray-400 text-center">
+            你的 ID: <span id="userIdDisplay" class="font-mono text-xs"></span>
+        </div>
+    </div>
+
+    <!-- Firebase SDK 引入 -->
+    <script type="module">
+        import { initializeApp } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-app.js";
+        import { getAuth, signInAnonymously, signInWithCustomToken, onAuthStateChanged } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-auth.js";
+        import { getFirestore, doc, collection, addDoc, onSnapshot, query, orderBy, serverTimestamp, setLogLevel } from "https://www.gstatic.com/firebasejs/11.6.1/firebase-firestore.js";
+
+        // ===============================================
+        // 1. 替換為用戶提供的 Firebase 登入資訊
+        // ===============================================
+        const customFirebaseConfig = {
+            apiKey: "AIzaSyA2UR1LEnftKaPtr9cKfNDIO1T2tfYJdKI",
+            authDomain: "seacandy-fd3dd.firebaseapp.com",
+            projectId: "seacandy-fd3dd",
+            storageBucket: "seacandy-fd3dd.firebasestorage.app",
+            messagingSenderId: "468529637112",
+            appId: "1:468529637112:web:732b9585dc2bd869957d0d",
+            measurementId: "G-4ZKMWCTYSW"
+        };
+        
+        // 使用 projectId 作為應用程式 ID (appId) 來構建 Firestore 路徑
+        const appId = customFirebaseConfig.projectId; 
+        const firebaseConfig = customFirebaseConfig; // 使用硬編碼的配置
+        // 移除對 __initial_auth_token 的依賴
+
+        // 啟用 Firestore 偵錯日誌
+        setLogLevel('debug');
+
+        // 2. 初始化 Firebase 相關變數
+        let app;
+        let db;
+        let auth;
+        let currentUserId = null;
+        let isFirebaseReady = false; 
+
+        // 使用 IIFE 包裹初始化邏輯
+        (function() {
+            try {
+                if (Object.keys(firebaseConfig).length > 0) {
+                    app = initializeApp(firebaseConfig);
+                    db = getFirestore(app);
+                    auth = getAuth(app);
+                    isFirebaseReady = true; 
+                } else {
+                    console.error("Firebase config is missing.");
+                    document.getElementById('loadingIndicator').textContent = "未連接到 Firebase。無法儲存或載入留言。";
+                    setupDrawing();
+                    return; 
+                }
+            } catch (error) {
+                console.error("Firebase Initialization Error:", error);
+                document.getElementById('loadingIndicator').textContent = "Firebase 初始化失敗。";
+                setupDrawing();
+                return; 
+            }
+            
+            // 3. 身份驗證 (只有在 Firebase 初始化成功後才會運行)
+            onAuthStateChanged(auth, async (user) => {
+                if (user) {
+                    currentUserId = user.uid;
+                    document.getElementById('userIdDisplay').textContent = currentUserId;
+                    console.log("User signed in:", currentUserId);
+                    // 身份驗證完成後，啟動繪圖功能和留言監聽
+                    setupDrawing();
+                    setupRealtimeListener();
+                } else {
+                    console.log("No user signed in. Attempting anonymous sign-in...");
+                    try {
+                        // 直接使用匿名登入
+                        await signInAnonymously(auth);
+                    } catch (error) {
+                        console.error("Authentication failed:", error);
+                        document.getElementById('loadingIndicator').textContent = "身份驗證失敗。無法儲存或載入留言。";
+                        // 即使身份驗證失敗，仍可設置繪圖
+                        setupDrawing();
+                    }
+                }
+            });
+        })(); // IIFE 結束
+
+        // ===============================================
+        // 4. 繪圖功能實現
+        // ===============================================
+
+        const canvas = document.getElementById('drawingCanvas');
+        const ctx = canvas.getContext('2d');
+        const clearButton = document.getElementById('clearCanvas');
+        const colorPicker = document.getElementById('colorPicker');
+        const lineWidthInput = document.getElementById('lineWidth');
+
+        let isDrawing = false;
+        let lastX = 0;
+        let lastY = 0;
+
+        function setCanvasSize() {
+            // 設置為響應式大小，確保在不同設備上顯示良好
+            const style = getComputedStyle(canvas);
+            const parentWidth = canvas.offsetWidth;
+            const size = Math.min(parentWidth, 600); // 最大寬度 600px，但會適應父容器
+
+            // 設置實際畫布大小（高寬比 3:2 或 4:3 較好）
+            canvas.width = size;
+            canvas.height = size * 0.75; // 4:3 比例
+            
+            // 重置繪圖設定
+            ctx.lineCap = 'round';
+            ctx.lineJoin = 'round';
+            ctx.strokeStyle = colorPicker.value;
+            ctx.lineWidth = lineWidthInput.value;
+        }
+
+        function draw(e) {
+            if (!isDrawing) return;
+
+            // 獲取相對座標
+            const rect = canvas.getBoundingClientRect();
+            let clientX, clientY;
+
+            if (e.touches && e.touches.length > 0) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            } else {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            }
+
+            const x = (clientX - rect.left) * (canvas.width / rect.width);
+            const y = (clientY - rect.top) * (canvas.height / rect.height);
+            
+            // 設定當前筆觸樣式
+            ctx.strokeStyle = colorPicker.value;
+            ctx.lineWidth = lineWidthInput.value;
+
+            ctx.beginPath();
+            // 從上一個點移動到當前點
+            ctx.moveTo(lastX, lastY);
+            ctx.lineTo(x, y);
+            ctx.stroke();
+
+            // 更新上一個點
+            [lastX, lastY] = [x, y];
+        }
+
+        function startDrawing(e) {
+            isDrawing = true;
+            // 獲取起始點座標
+            const rect = canvas.getBoundingClientRect();
+            let clientX, clientY;
+
+            if (e.touches && e.touches.length > 0) {
+                clientX = e.touches[0].clientX;
+                clientY = e.touches[0].clientY;
+            } else {
+                clientX = e.clientX;
+                clientY = e.clientY;
+            }
+
+            lastX = (clientX - rect.left) * (canvas.width / rect.width);
+            lastY = (clientY - rect.top) * (canvas.height / rect.height);
+            draw(e); // 畫一個點
+        }
+
+        function stopDrawing() {
+            isDrawing = false;
+        }
+
+        function setupDrawing() {
+            setCanvasSize();
+
+            // 鼠標事件
+            canvas.addEventListener('mousedown', startDrawing);
+            canvas.addEventListener('mousemove', draw);
+            window.addEventListener('mouseup', stopDrawing);
+
+            // 觸摸事件
+            canvas.addEventListener('touchstart', startDrawing);
+            canvas.addEventListener('touchmove', draw);
+            window.addEventListener('touchend', stopDrawing);
+
+            // 清除畫布
+            clearButton.addEventListener('click', () => {
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                // 重新繪製背景，確保它是白色
+                ctx.fillStyle = 'white';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+            });
+            
+            // 初始化畫布背景為白色
+            ctx.fillStyle = 'white';
+            ctx.fillRect(0, 0, canvas.width, canvas.height);
+
+            // 處理視窗大小改變時的畫布重設
+            window.addEventListener('resize', setCanvasSize);
+        }
+
+        // ===============================================
+        // 5. Firestore 儲存與即時監聽
+        // ===============================================
+
+        const submitButton = document.getElementById('submitMessage');
+        const messageTextarea = document.getElementById('messageText');
+        const messagesContainer = document.getElementById('messagesContainer');
+        // 路徑現在使用硬編碼的 projectId
+        const collectionPath = `artifacts/${appId}/public/data/guestbook_entries`;
+
+        submitButton.addEventListener('click', async () => {
+            // 檢查 Firebase 和用戶狀態是否準備就緒
+            if (!isFirebaseReady || !currentUserId) {
+                console.error("Firebase not ready or User not authenticated. Cannot submit message.");
+                displayStatusMessage('error', '發佈失敗：Firebase 未準備或用戶身份未驗證，請稍候。');
+                return;
+            }
+
+            const text = messageTextarea.value.trim();
+            const drawingDataUrl = canvas.toDataURL('image/png'); // 獲取繪圖的 Base64 數據
+
+            if (text === '' && drawingDataUrl === '') {
+                displayStatusMessage('warning', '請輸入留言或繪製圖案。');
+                return;
+            }
+            
+            submitButton.disabled = true;
+            submitButton.textContent = '發佈中...';
+
+            try {
+                // 將數據儲存到 Firestore
+                await addDoc(collection(db, collectionPath), {
+                    userId: currentUserId,
+                    text: text,
+                    drawingDataUrl: drawingDataUrl,
+                    timestamp: serverTimestamp() // 使用服務器時間戳確保排序準確
+                });
+
+                // 成功後清除表單
+                messageTextarea.value = '';
+                ctx.clearRect(0, 0, canvas.width, canvas.height);
+                ctx.fillStyle = 'white';
+                ctx.fillRect(0, 0, canvas.width, canvas.height);
+                displayStatusMessage('success', '留言發佈成功！');
+
+            } catch (e) {
+                console.error("Error adding document: ", e);
+                displayStatusMessage('error', '發佈失敗，請檢查連線。');
+            } finally {
+                submitButton.disabled = false;
+                submitButton.textContent = '發佈留言';
+            }
+        });
+
+        function setupRealtimeListener() {
+            // 建立查詢，按照時間戳降序排列
+            const q = query(collection(db, collectionPath), orderBy("timestamp", "desc"));
+            
+            // 監聽即時更新
+            onSnapshot(q, (querySnapshot) => {
+                messagesContainer.innerHTML = ''; // 清空現有留言
+                const loadingIndicator = document.getElementById('loadingIndicator');
+                if (loadingIndicator) loadingIndicator.remove();
+
+                if (querySnapshot.empty) {
+                    messagesContainer.innerHTML = '<p class="text-center text-gray-500 p-8">還沒有留言，快來成為第一個吧！</p>';
+                    return;
+                }
+
+                querySnapshot.forEach((doc) => {
+                    const data = doc.data();
+                    const messageElement = createMessageCard(data);
+                    messagesContainer.appendChild(messageElement);
+                });
+            }, (error) => {
+                console.error("Error listening to messages: ", error);
+                messagesContainer.innerHTML = '<p class="text-center text-red-500 p-8">載入留言失敗: ' + error.message + '</p>';
+            });
+        }
+
+        // ===============================================
+        // 6. UI 輔助函數
+        // ===============================================
+
+        function createMessageCard(data) {
+            const card = document.createElement('div');
+            card.className = 'message-card bg-white p-5 rounded-xl border border-gray-200';
+
+            // 格式化時間
+            const timestamp = data.timestamp?.toDate ? data.timestamp.toDate() : new Date();
+            const formattedTime = timestamp.toLocaleString('zh-TW', { 
+                year: 'numeric', month: '2-digit', day: '2-digit', 
+                hour: '2-digit', minute: '2-digit', hour12: false 
+            });
+
+            let contentHTML = '';
+
+            // 顯示繪圖
+            if (data.drawingDataUrl && data.drawingDataUrl !== canvas.toDataURL('image/png')) {
+                contentHTML += `
+                    <div class="mb-3 p-1 border border-gray-200 rounded-lg bg-gray-50">
+                        <img src="${data.drawingDataUrl}" alt="用戶繪圖" class="w-full h-auto rounded-md object-contain">
+                    </div>
+                `;
+            }
+
+            // 顯示文字
+            if (data.text) {
+                contentHTML += `
+                    <p class="text-gray-800 whitespace-pre-wrap mb-3 text-lg">${data.text}</p>
+                `;
+            }
+
+            // 組裝卡片內容
+            card.innerHTML = `
+                ${contentHTML}
+                <div class="flex justify-between items-center text-xs text-gray-400 border-t pt-3 mt-3">
+                    <span class="font-medium text-gray-500">
+                        發佈者 ID: <span class="font-mono text-xs text-indigo-500">${data.userId.substring(0, 10)}...</span>
+                    </span>
+                    <span>${formattedTime}</span>
+                </div>
+            `;
+            return card;
+        }
+
+        // 顯示應用程式狀態訊息 (取代 alert)
+        function displayStatusMessage(type, message) {
+            const statusDiv = document.createElement('div');
+            let bgColor, textColor;
+
+            switch (type) {
+                case 'success':
+                    bgColor = 'bg-green-100';
+                    textColor = 'text-green-800';
+                    break;
+                case 'error':
+                    bgColor = 'bg-red-100';
+                    textColor = 'text-red-800';
+                    break;
+                case 'warning':
+                default:
+                    bgColor = 'bg-yellow-100';
+                    textColor = 'text-yellow-800';
+                    break;
+            }
+
+            statusDiv.className = `${bgColor} ${textColor} p-3 rounded-lg text-sm text-center mb-4 transition-opacity duration-300`;
+            statusDiv.textContent = message;
+
+            const formContainer = document.querySelector('.bg-white.p-6.rounded-xl');
+            formContainer.insertBefore(statusDiv, formContainer.firstChild);
+
+            // 2 秒後移除訊息
+            setTimeout(() => {
+                statusDiv.style.opacity = '0';
+                statusDiv.addEventListener('transitionend', () => statusDiv.remove());
+            }, 2000);
+        }
+    </script>
+</body>
+</html>
